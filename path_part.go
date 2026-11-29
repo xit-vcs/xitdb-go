@@ -459,6 +459,10 @@ func (p LinkedArrayListAppend) readSlotPointer(db *Database, writeMode WriteMode
 	if err != nil {
 		return SlotPointer{}, err
 	}
+	if header.Size == math.MaxInt64 {
+		return SlotPointer{}, ErrOverflow
+	}
+	newSize := header.Size + 1
 
 	result, err := db.btreeInsert(header.RootPtr, header.Size, frozenAt, 0)
 	if err != nil {
@@ -474,7 +478,7 @@ func (p LinkedArrayListAppend) readSlotPointer(db *Database, writeMode WriteMode
 	if err := db.Core.SeekTo(headerPtr); err != nil {
 		return SlotPointer{}, err
 	}
-	newHeader := BTreeHeader{RootPtr: newRootPtr, Size: header.Size + 1}
+	newHeader := BTreeHeader{RootPtr: newRootPtr, Size: newSize}
 	nhb := newHeader.ToBytes()
 	if err := db.Core.Write(nhb[:]); err != nil {
 		return SlotPointer{}, err
@@ -592,6 +596,10 @@ func (p LinkedArrayListConcatPart) readSlotPointer(db *Database, writeMode Write
 	if err != nil {
 		return SlotPointer{}, err
 	}
+	if headerA.Size > math.MaxInt64-headerB.Size {
+		return SlotPointer{}, ErrOverflow
+	}
+	newSize := headerA.Size + headerB.Size
 
 	// the join result shares subtrees with both operands (and the second operand stays
 	// live), so freeze everything created so far: later in-place mutations will then
@@ -611,7 +619,7 @@ func (p LinkedArrayListConcatPart) readSlotPointer(db *Database, writeMode Write
 	if err := db.Core.SeekTo(headerPtr); err != nil {
 		return SlotPointer{}, err
 	}
-	newHeader := BTreeHeader{RootPtr: newRootPtr, Size: headerA.Size + headerB.Size}
+	newHeader := BTreeHeader{RootPtr: newRootPtr, Size: newSize}
 	nhb := newHeader.ToBytes()
 	if err := db.Core.Write(nhb[:]); err != nil {
 		return SlotPointer{}, err
@@ -650,6 +658,10 @@ func (p LinkedArrayListInsertPart) readSlotPointer(db *Database, writeMode Write
 	if err != nil {
 		return SlotPointer{}, err
 	}
+	if header.Size == math.MaxInt64 {
+		return SlotPointer{}, ErrOverflow
+	}
+	newSize := header.Size + 1
 
 	index := p.Index
 	if index >= header.Size || index < -header.Size {
@@ -676,7 +688,7 @@ func (p LinkedArrayListInsertPart) readSlotPointer(db *Database, writeMode Write
 	if err := db.Core.SeekTo(headerPtr); err != nil {
 		return SlotPointer{}, err
 	}
-	newHeader := BTreeHeader{RootPtr: newRootPtr, Size: header.Size + 1}
+	newHeader := BTreeHeader{RootPtr: newRootPtr, Size: newSize}
 	nhb := newHeader.ToBytes()
 	if err := db.Core.Write(nhb[:]); err != nil {
 		return SlotPointer{}, err

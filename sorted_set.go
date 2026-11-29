@@ -85,8 +85,12 @@ func (s *ReadSortedSet) RankByBytes(key []byte) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	if slotPtr.Slot.Tag == TagNone {
+	switch slotPtr.Slot.Tag {
+	case TagNone:
 		return 0, nil
+	case TagSortedMap, TagSortedSet:
+	default:
+		return 0, ErrUnexpectedTag
 	}
 	if err := s.Cursor.DB.Core.SeekTo(slotPtr.Slot.Value); err != nil {
 		return 0, err

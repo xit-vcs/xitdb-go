@@ -36,4 +36,5 @@ var (
 	ErrInvalidBTreeNodeKind     = errors.New("invalid btree node kind")
 	ErrNotImplemented           = errors.New("not implemented")
 	ErrUnreachable              = errors.New("unreachable")
+	ErrOverflow                 = errors.New("overflow")
 )

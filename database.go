@@ -1473,8 +1473,8 @@ func (db *Database) readSlotPointer(writeMode WriteMode, path []PathPart, pathI 
 
 // HashMap methods
 
-func (db *Database) readMapSlot(indexPos int64, keyHash []byte, keyOffset byte, writeMode WriteMode, target HashMapGetTarget, frozenAt int64) (HashMapGetResult, error) {
-	if int(keyOffset) > (int(db.Header.HashSize)*8)/BitCount {
+func (db *Database) readMapSlot(indexPos int64, keyHash []byte, keyOffset int, writeMode WriteMode, target HashMapGetTarget, frozenAt int64) (HashMapGetResult, error) {
+	if keyOffset >= (int(db.Header.HashSize)*8)/BitCount {
 		return HashMapGetResult{}, ErrKeyOffsetExceeded
 	}
 
@@ -1566,6 +1566,12 @@ func (db *Database) readMapSlot(indexPos int64, keyHash []byte, keyOffset byte, 
 			return HashMapGetResult{}, err
 		}
 		kvPair := KeyValuePairFromBytes(kvPairBytes, int(db.Header.HashSize))
+		if err := kvPair.KeySlot.Tag.validate(); err != nil {
+			return HashMapGetResult{}, err
+		}
+		if err := kvPair.ValueSlot.Tag.validate(); err != nil {
+			return HashMapGetResult{}, err
+		}
 
 		if bytes.Equal(kvPair.Hash, keyHash) {
 			if writeMode == ReadWrite {
@@ -1628,7 +1634,7 @@ func (db *Database) readMapSlot(indexPos int64, keyHash []byte, keyOffset byte, 
 		case ReadOnly:
 			return HashMapGetResult{}, ErrKeyNotFound
 		case ReadWrite:
-			if int(keyOffset)+1 >= (int(db.Header.HashSize)*8)/BitCount {
+			if keyOffset+1 >= (int(db.Header.HashSize)*8)/BitCount {
 				return HashMapGetResult{}, ErrKeyOffsetExceeded
 			}
 			existingHashInt := new(big.Int).SetBytes(kvPair.Hash)
@@ -1672,8 +1678,8 @@ func (db *Database) readMapSlot(indexPos int64, keyHash []byte, keyOffset byte, 
 	return HashMapGetResult{}, ErrUnreachable
 }
 
-func (db *Database) removeMapSlot(indexPos int64, keyHash []byte, keyOffset byte, frozenAt int64) (Slot, error) {
-	if int(keyOffset) > (int(db.Header.HashSize)*8)/BitCount {
+func (db *Database) removeMapSlot(indexPos int64, keyHash []byte, keyOffset int, frozenAt int64) (Slot, error) {
+	if keyOffset >= (int(db.Header.HashSize)*8)/BitCount {
 		return Slot{}, ErrKeyOffsetExceeded
 	}
 
@@ -1717,6 +1723,12 @@ func (db *Database) removeMapSlot(indexPos int64, keyHash []byte, keyOffset byte
 			return Slot{}, err
 		}
 		kvPair := KeyValuePairFromBytes(kvPairBytes, int(db.Header.HashSize))
+		if err := kvPair.KeySlot.Tag.validate(); err != nil {
+			return Slot{}, err
+		}
+		if err := kvPair.ValueSlot.Tag.validate(); err != nil {
+			return Slot{}, err
+		}
 		if bytes.Equal(kvPair.Hash, keyHash) {
 			nextSlot = Slot{}
 		} else {
@@ -1983,7 +1995,7 @@ func (db *Database) readBTreeNode(ptr int64) (BTreeNode, error) {
 	}
 	kind := BTreeNodeKind(kindInt)
 	num := int(headerBytes[1])
-	if num > BTreeSlotCount {
+	if num > BTreeSlotCount || (kind == BTreeKindBranch && num == 0) {
 		return BTreeNode{}, ErrInvalidBTreeNode
 	}
 	node := BTreeNode{Kind: kind, Num: num}
@@ -2128,7 +2140,7 @@ func (db *Database) descendByRank(rootPtr, rank int64, branchBlockSize int) (Slo
 		}
 		kind := BTreeNodeKind(block[0])
 		num := int(block[1])
-		if num > BTreeSlotCount {
+		if num > BTreeSlotCount || (kind == BTreeKindBranch && num == 0) {
 			return SlotPointer{}, ErrInvalidBTreeNode
 		}
 		if kind == BTreeKindBranch && size < branchBlockSize {
@@ -2740,7 +2752,7 @@ func (db *Database) readSortedNode(ptr int64) (SortedNode, error) {
 	}
 	kind := BTreeNodeKind(kindInt)
 	num := int(headerBytes[1])
-	if num > BTreeSlotCount {
+	if num > BTreeSlotCount || (kind == BTreeKindBranch && num == 0) {
 		return SortedNode{}, ErrInvalidBTreeNode
 	}
 	node := SortedNode{Kind: kind, Num: num}
@@ -3213,7 +3225,7 @@ func (db *Database) sortedPut(nodePtr int64, key []byte, keyOnly bool, frozenAt 
 		copy(left.Counts[:leftN], counts[:leftN])
 		right := SortedNode{Kind: BTreeKindBranch, Num: rightN}
 		copy(right.Children[:rightN], children[leftN:total])
-		copy(right.Separators[:rightN], separators[leftN:total])
+		copy(right.Separators[1:rightN], separators[leftN+1:total])
 		copy(right.Counts[:rightN], counts[leftN:total])
 		separator := separators[leftN]
 		leftPtr, err := db.sortedWriteNode(left, nodePtr, frozenAt)
@@ -3622,7 +3634,7 @@ func (c *compactor) remapBTreeNode(nodeOffset int64) (int64, error) {
 	}
 	kind := BTreeNodeKind(kindInt)
 	num := nodeHeader[1]
-	if num > BTreeSlotCount {
+	if num > BTreeSlotCount || (kind == BTreeKindBranch && num == 0) {
 		return 0, ErrInvalidBTreeNode
 	}
 
@@ -3781,7 +3793,7 @@ func (c *compactor) remapSortedMapNode(nodeOffset int64) (int64, error) {
 	}
 	kind := BTreeNodeKind(kindInt)
 	num := nodeHeader[1]
-	if num > BTreeSlotCount {
+	if num > BTreeSlotCount || (kind == BTreeKindBranch && num == 0) {
 		return 0, ErrInvalidBTreeNode
 	}
 
