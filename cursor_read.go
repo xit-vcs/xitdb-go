@@ -240,6 +240,7 @@ type CursorReader struct {
 	size             int64
 	startPosition    int64
 	relativePosition int64
+	shortBytes       []byte
 }
 
 func (c *ReadCursor) Reader() (*CursorReader, error) {
@@ -278,8 +279,7 @@ func (c *ReadCursor) Reader() (*CursorReader, error) {
 			valueSize++
 		}
 
-		startPosition := *slotPtr.Position + 1
-		return &CursorReader{parent: c, size: int64(valueSize), startPosition: startPosition, relativePosition: 0}, nil
+		return &CursorReader{parent: c, size: int64(valueSize), shortBytes: buf[:valueSize]}, nil
 	default:
 		return nil, ErrUnexpectedTag
 	}
@@ -289,15 +289,19 @@ func (r *CursorReader) Read(p []byte) (int, error) {
 	if r.size < r.relativePosition {
 		return 0, ErrEndOfStream
 	}
-	if err := r.parent.DB.Core.SeekTo(r.startPosition + r.relativePosition); err != nil {
-		return 0, err
-	}
 	readSize := min(int64(len(p)), r.size-r.relativePosition)
 	if readSize == 0 {
 		return 0, io.EOF
 	}
-	if err := r.parent.DB.Core.Read(p[:readSize]); err != nil {
-		return 0, err
+	if r.shortBytes != nil {
+		copy(p[:readSize], r.shortBytes[r.relativePosition:r.relativePosition+readSize])
+	} else {
+		if err := r.parent.DB.Core.SeekTo(r.startPosition + r.relativePosition); err != nil {
+			return 0, err
+		}
+		if err := r.parent.DB.Core.Read(p[:readSize]); err != nil {
+			return 0, err
+		}
 	}
 	r.relativePosition += readSize
 	return int(readSize), nil
@@ -307,11 +311,15 @@ func (r *CursorReader) ReadFully(buf []byte) error {
 	if r.size < r.relativePosition || r.size-r.relativePosition < int64(len(buf)) {
 		return ErrEndOfStream
 	}
-	if err := r.parent.DB.Core.SeekTo(r.startPosition + r.relativePosition); err != nil {
-		return err
-	}
-	if err := r.parent.DB.Core.Read(buf); err != nil {
-		return err
+	if r.shortBytes != nil {
+		copy(buf, r.shortBytes[r.relativePosition:r.relativePosition+int64(len(buf))])
+	} else {
+		if err := r.parent.DB.Core.SeekTo(r.startPosition + r.relativePosition); err != nil {
+			return err
+		}
+		if err := r.parent.DB.Core.Read(buf); err != nil {
+			return err
+		}
 	}
 	r.relativePosition += int64(len(buf))
 	return nil

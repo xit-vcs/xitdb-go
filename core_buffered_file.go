@@ -41,12 +41,19 @@ func (c *CoreBufferedFile) Read(p []byte) error {
 
 	// read from disk -- before the in-memory buffer
 	if c.filePos < c.memoryPos {
-		sizeBeforeMem := min(len(p), int(c.memoryPos-c.filePos))
+		sizeBeforeMem := int(min(int64(len(p)), c.memoryPos-c.filePos))
 		if _, err := c.file.Seek(c.filePos, 0); err != nil {
 			return err
 		}
-		if _, err := io.ReadFull(c.file, p[:sizeBeforeMem]); err != nil {
-			return err
+		n, err := io.ReadFull(c.file, p[:sizeBeforeMem])
+		if err != nil {
+			// a sparse write can position the buffer past the file's end;
+			// the gap between disk EOF and memoryPos reads as zeroes.
+			if c.memorySize() > 0 && (err == io.EOF || err == io.ErrUnexpectedEOF) {
+				clear(p[n:sizeBeforeMem])
+			} else {
+				return err
+			}
 		}
 		pos += sizeBeforeMem
 		c.filePos += int64(sizeBeforeMem)

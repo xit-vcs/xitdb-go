@@ -831,6 +831,10 @@ func (db *Database) streamBytes(w io.Writer, start, length int64) error {
 // database is replaced by them; otherwise start must be this database's
 // CommittedSize.
 func (db *Database) ApplyReplicated(start int64, r io.Reader, length int64) error {
+	if start < 0 || length < 0 || start > math.MaxInt64-length {
+		return ErrInvalidRange
+	}
+	end := start + length
 	position := start
 	if start == 0 {
 		// the bytes are a different database, with its own header. its root header
@@ -848,7 +852,7 @@ func (db *Database) ApplyReplicated(start int64, r io.Reader, length int64) erro
 			return err
 		}
 		position = fileSizeStart(header.Version) + 8
-		if length < position {
+		if length < position+RootTrailerLength {
 			return ErrInvalidRange
 		}
 		if err := db.Core.SetLength(0); err != nil {
@@ -885,7 +889,7 @@ func (db *Database) ApplyReplicated(start int64, r io.Reader, length int64) erro
 		return err
 	}
 	buf := make([]byte, min(max(length, 0), 4096))
-	for remaining := start + length - position; remaining > 0; {
+	for remaining := end - position; remaining > 0; {
 		chunk := min(remaining, int64(len(buf)))
 		if _, err := io.ReadFull(r, buf[:chunk]); err != nil {
 			return err
@@ -898,13 +902,13 @@ func (db *Database) ApplyReplicated(start int64, r io.Reader, length int64) erro
 
 	if length > 0 {
 		// the bytes must end with a trailer. update the root header to match it.
-		if _, err := db.readRootTrailer(start + length); err != nil {
+		if _, err := db.readRootTrailer(end); err != nil {
 			return err
 		}
 		if err := db.Core.Sync(); err != nil {
 			return err
 		}
-		if err := db.writeRootHeader(); err != nil {
+		if err := db.writeRootHeader(end); err != nil {
 			return err
 		}
 		if err := db.Core.Sync(); err != nil {
@@ -1137,7 +1141,8 @@ func (db *Database) readRootSlot() (Slot, error) {
 
 // the trailer that ends at end
 func (db *Database) readRootTrailer(end int64) (RootTrailer, error) {
-	if end < RootTrailerLength {
+	minimumSize := fileSizeStart(db.Header.Version) + 8 + RootTrailerLength
+	if end < minimumSize {
 		return RootTrailer{}, ErrInvalidDatabase
 	}
 	trailerPos := end - RootTrailerLength
@@ -1192,15 +1197,11 @@ func (db *Database) commitRoot(root Slot, commitID uint64) error {
 		return err
 	}
 
-	return db.writeRootHeader()
+	return db.writeRootHeader(trailerPos + RootTrailerLength)
 }
 
-// points the root header at the trailer that ends the file.
-func (db *Database) writeRootHeader() error {
-	fileSize, err := db.Core.Length()
-	if err != nil {
-		return err
-	}
+// points the root header at the trailer ending at fileSize.
+func (db *Database) writeRootHeader(fileSize int64) error {
 	if err := db.Core.SeekTo(fileSizeStart(db.Header.Version)); err != nil {
 		return err
 	}
